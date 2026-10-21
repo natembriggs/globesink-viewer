@@ -94,7 +94,7 @@ try {
   var m = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
   if (!m) throw new Error('could not extract inline script');
   // strict-mode eval keeps declarations local, so expose what we need to assert on
-  eval(m[1] + '\n;globalThis.__gv = { S: S, recomputeAll: recomputeAll, recomputeKeep: recomputeKeep, loadModelFromBuffer: loadModelFromBuffer, loadPublished: loadPublished, panelRects: panelRects, landLoaded: function(){ return LAND != null; }, land: function(){ return LAND; }, csvSectionGrid: csvSectionGrid, csvMapLong: csvMapLong, jsonExport: jsonExport, draw: draw, buildRotatedAxis: buildRotatedAxis, axisPixelToDataCol: axisPixelToDataCol, wrapMod: wrapMod, secGeom: function(){ return secGeom; }, latMonthGeom: function(){ return latMonthGeom; }, depthLatGeom: function(){ return depthLatGeom; }, depthLatBox: depthLatBox, commitDepthLatBox: commitDepthLatBox, latMonthBox: latMonthBox, commitLatMonthBox: commitLatMonthBox, productSet: productSet, bboxRange: bboxRange, syncAnchors: syncAnchors, precisionToggleShown: function(){ return document.getElementById(\'autoRangePrecision\').style.display !== \'none\'; }, loadCtl: loadCtl, setModel2FromBuffer: setModel2FromBuffer, cmpCtl: cmpCtl, compareOn: compareOn, regressionPoints: regressionPoints, regGeom: function(){ return regGeom; }, regressionClick: regressionClick, secGeom2: function(){ return secGeom2; }, mapGeom2: function(){ return mapGeom2; }, loadCompare: loadCompare, chooseDataset: chooseDataset, datasetSlot: datasetSlot, datasetEntries: datasetEntries, renderDatasetPicker: renderDatasetPicker, localDatasetMetadata: localDatasetMetadata, localDatasetLabel: localDatasetLabel, varPairOn: varPairOn, pairOn: pairOn, chooseVariable: chooseVariable, setVariable2: setVariable2, varSlot: varSlot, highlightCell: highlightCell, regColorAvailable: regColorAvailable, yorkFit: yorkFit, olsFit: olsFit, olsFitXonY: olsFitXonY, regWeightAvailable: regWeightAvailable, setExtrasTarget: setExtrasTarget, removeExtrasFile: removeExtrasFile, isMinorVar: isMinorVar, renderVarPicker: renderVarPicker };');
+  eval(m[1] + '\n;globalThis.__gv = { S: S, recomputeAll: recomputeAll, recomputeKeep: recomputeKeep, loadModelFromBuffer: loadModelFromBuffer, loadPublished: loadPublished, panelRects: panelRects, landLoaded: function(){ return LAND != null; }, land: function(){ return LAND; }, csvSectionGrid: csvSectionGrid, csvMapLong: csvMapLong, jsonExport: jsonExport, draw: draw, buildRotatedAxis: buildRotatedAxis, axisPixelToDataCol: axisPixelToDataCol, wrapMod: wrapMod, secGeom: function(){ return secGeom; }, latMonthGeom: function(){ return latMonthGeom; }, depthLatGeom: function(){ return depthLatGeom; }, depthLatBox: depthLatBox, commitDepthLatBox: commitDepthLatBox, latMonthBox: latMonthBox, commitLatMonthBox: commitLatMonthBox, productSet: productSet, bboxRange: bboxRange, syncAnchors: syncAnchors, precisionToggleShown: function(){ return document.getElementById(\'autoRangePrecision\').style.display !== \'none\'; }, loadCtl: loadCtl, setModel2FromBuffer: setModel2FromBuffer, cmpCtl: cmpCtl, compareOn: compareOn, regressionPoints: regressionPoints, regGeom: function(){ return regGeom; }, regressionClick: regressionClick, secGeom2: function(){ return secGeom2; }, mapGeom2: function(){ return mapGeom2; }, loadCompare: loadCompare, chooseDataset: chooseDataset, datasetSlot: datasetSlot, datasetEntries: datasetEntries, renderDatasetPicker: renderDatasetPicker, localDatasetMetadata: localDatasetMetadata, localDatasetLabel: localDatasetLabel, varPairOn: varPairOn, pairOn: pairOn, chooseVariable: chooseVariable, setVariable2: setVariable2, varSlot: varSlot, highlightCell: highlightCell, regColorAvailable: regColorAvailable, yorkFit: yorkFit, olsFit: olsFit, olsFitXonY: olsFitXonY, regWeightAvailable: regWeightAvailable, setExtrasTarget: setExtrasTarget, removeExtrasFile: removeExtrasFile, isMinorVar: isMinorVar, renderVarPicker: renderVarPicker, depthUnlinked: depthUnlinked, depthRows2: depthRows2, td2Box: td2Box, commitTD2Box: commitTD2Box, regKind: regKind };');
   var G = globalThis.__gv, S = G.S;
   var recomputeAll = G.recomputeAll, recomputeKeep = G.recomputeKeep;
   // the app now starts blank; drive the file-load path directly
@@ -754,6 +754,31 @@ try {
     S.log = true; recomputeAll(); G.draw(); S.log = false;
     var Pl = G.regressionPoints();
     chk('log-scale regression ok', every(Pl, function (i) { return Pl.x[i] > 0 && Pl.y[i] > 0; }));
+    // unlinked depths: dataset 2 averages over its own depth rows (months shared)
+    S.regMode = 'map'; S.unlinkDepth = true; S.depthRows2 = null; recomputeAll();
+    var Pu = G.regressionPoints();
+    chk('unlinked depths default to dataset 1\'s rows', G.depthUnlinked() && every(Pu, function (i) { return Pu.x[i] === Pu.y[i]; }));
+    var mo = GVCore.selRowsCols(S.boxTD.set, S.model.sizes.month).cols, deep = 4;
+    var b2 = G.td2Box(); b2.set = GVCore.selRectSet([deep, mo[0]], [deep, mo[0]], S.model.sizes.month); b2.anchor = b2.active = [deep, mo[0]];
+    G.commitTD2Box(b2); recomputeAll();
+    var want2 = GVCore.mapReduce(S.model2, S.varName, S.keep2, S.strict, mo.map(function (c) { return [deep, c]; }), S.weightMode, null);
+    chk('unlinked: dataset 2 map uses its own depth over the shared months',
+      G.depthRows2().join() === String(deep) && Array.prototype.every.call(want2, function (v, i) { return (isNaN(v) && isNaN(S.mapArr2[i])) || v === S.mapArr2[i]; }));
+    var Pu2 = G.regressionPoints();
+    chk('unlinked: map regression pairs dataset 1\'s depth with dataset 2\'s', Pu2.kind === 'map' && Pu2.n > 0 &&
+      every(Pu2, function (i) { return Pu2.x[i] === S.mapArr[Pu2.idx[i]] && Pu2.y[i] === S.mapArr2[Pu2.idx[i]]; }));
+    S.regMode = 'section'; chk('unlinked: section cells fall back to map cells', G.regKind() === 'map');
+    S.regMode = 'cells'; G.draw();
+    var Pq = G.regressionPoints(), sq = S.model.sizes;
+    chk('unlinked: 4-D cells become lat × lon × month cells', Pq.kind === 'llm' && Pq.n > 0 && Pq.n <= sq.lat * sq.lon * sq.month && !!G.regGeom());
+    S.regFit = 'york'; ['n_bbp', 'precision'].forEach(function (w) { S.regWeight = w; S.regSigCache = null; G.draw(); });
+    chk('unlinked: type II on lat × lon × month cells draws', !!G.regGeom());
+    S.regFit = 'yx'; S.regWeight = 'equal';
+    var gq = G.regGeom(), kq = -1;
+    for (var jq = 0; jq < Pq.n && kq < 0; jq++) if (gq.P.sel[jq]) kq = jq;
+    G.regressionClick({ clientX: gq.X[kq], clientY: gq.Y[kq] });
+    chk('unlinked: clicking a lat × lon × month point outlines it on the map', S.cmpHL && S.cmpHL.kind === 'llm' && !!G.highlightCell('map'));
+    S.unlinkDepth = false; S.depthRows2 = null; S.cmpHL = null; recomputeAll();
     S.regMode = 'map';
     var fi2 = readFile('example_data/globesink_example_interpolated.nc', 'binary');
     G.setModel2FromBuffer(fi2.buffer.slice(fi2.byteOffset, fi2.byteOffset + fi2.byteLength), 'interp.nc', 'interp.nc', 'interp', ++G.cmpCtl.gen);

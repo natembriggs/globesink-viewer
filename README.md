@@ -207,6 +207,14 @@ section and the map) and shows its position and both values in the title. Clicki
 clears it. A 4-D regression can have ~10⁵–10⁶ points; these are rasterised, so the panel still
 updates live while dragging a selection.
 
+**Unlink depths** gives the second row its own depth range, so one depth can be regressed against
+another (e.g. surface POC against flux at 500 m). Select it on the second row's section panel
+(click/drag, or focus the panel and use ↑/↓); months, lat/lon, weighting and conditions stay
+shared. Map cells then pair, in each lat × lon cell, the mean over the first depth range with the
+mean over the second. 4-D cells become lat × lon × month cells, each side averaged over its own
+depth range (weighted by depth-bin width, or by n_bbp). Section cells need shared depths and are
+unavailable while depths are unlinked. The regression axis labels show each side's depth range.
+
 ## Annual (5-D) product
 
 The published climatology is 4-D (`[depth, lat, lon, month]`). A parallel
