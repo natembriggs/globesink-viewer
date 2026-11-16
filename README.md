@@ -215,6 +215,15 @@ mean over the second. 4-D cells become lat × lon × month cells, each side aver
 depth range (weighted by depth-bin width, or by n_bbp). Section cells need shared depths and are
 unavailable while depths are unlinked. The regression axis labels show each side's depth range.
 
+**Residuals** halves the regression plot and shows the residuals below it: 2 minus the fitted
+line, on the plotted scale (log₁₀ units on a log scale), whichever fit is chosen. Map cells give
+a residual map and section cells a residual section. With 4-D cells (or lat × lon × month cells)
+it is still a map: the map cells' values measured against the 4-D fit. Every cell with both
+values is shown, not only the selected cells the fit used, so the map also shows how the selected
+region's relationship holds elsewhere. The blue–white–red scale is symmetric about zero and set
+by the 98th percentile of the selected cells' absolute residuals. The panel carries the selection
+outline and can be clicked, dragged and panned like the map or section it mirrors.
+
 ## Annual (5-D) product
 
 The published climatology is 4-D (`[depth, lat, lon, month]`). A parallel
