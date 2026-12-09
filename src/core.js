@@ -531,6 +531,18 @@
     }
   }
 
+  // ⌘/Ctrl-drag: add or remove a rectangle of cells, Excel-style. `base` is the selection as it was
+  // when the drag began (a copy, kept by the caller), `add` whether the drag adds cells (it began on
+  // an unselected cell) or removes them (it began on a selected one). Returns the new set: `base`
+  // plus, or minus, the screen rectangle from `anchor` to `active`. A drag that never leaves its first
+  // cell is the one-cell toggle of a ⌘/Ctrl-click.
+  function selCtrlDrag(base, anchor, active, add, NC, colOrder) {
+    var rect = selRectSet(anchor, active, NC, colOrder), out = {}, k;
+    for (k in base) out[k] = 1;
+    for (k in rect) { if (add) out[k] = 1; else delete out[k]; }
+    return out;
+  }
+
   // Apply an arrow key. shift → grow/shrink from the anchor (clamped both axes);
   // plain → move the whole selection (rows clamp; columns wrap when wrapCol,
   // else clamp — latitude columns on the extra panels don't wrap). Mutates box.
@@ -1344,6 +1356,7 @@
     selRowsCols: selRowsCols,
     selMove: selMove,
     selClick: selClick,
+    selCtrlDrag: selCtrlDrag,
     selArrow: selArrow,
     monthLengthWeights: monthLengthWeights,
     gridCellAreaWeights: gridCellAreaWeights,

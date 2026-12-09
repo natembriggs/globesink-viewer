@@ -123,8 +123,13 @@ selection stays on each panel as a thin magenta rectangle.
   simply vanishing.
 - **Excel-like cell selection:** click or drag to select (snapping to whole
   cells, updating the other panel live); **shift+click** extends the box from
-  its anchor; **⌘/Ctrl+click** adds or removes an individual cell (discontiguous
-  selections are allowed). The anchor cell is marked with a dashed outline.
+  its anchor; **⌘/Ctrl+click** adds or removes an individual cell, and
+  **⌘/Ctrl+drag** adds or removes a whole box of cells: starting the drag on a
+  selected cell removes the box from the selection, starting it on an unselected
+  cell adds it (discontiguous selections are allowed; the last cell can't be
+  removed). On the extra panels and on variable 2's section with unlinked depths
+  a selection is whole rows × columns, so there it adds or removes rows and
+  columns. The anchor cell is marked with a dashed outline.
 - **Keyboard:** click any plot (including the extra panels) to focus it (magenta
   border), then arrow keys move the whole box one cell (left/right wrap where the
   axis is cyclic — month and longitude — and clamp where it isn't — latitude and

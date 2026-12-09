@@ -275,7 +275,7 @@
   <div class="panelwrap" id="secWrap">
     <h3><span class="ds cmpOnly" id="secDs1"></span><span id="secTitle">time × depth section</span></h3>
     <canvas id="secCanvas"></canvas>
-    <div class="hint" style="text-align:center">Click/drag to select (updates the map live). Shift+click extends; ⌘/Ctrl+click adds/removes a cell. Arrows move the box (←/→ wrap months); Shift+arrows resize it. Drag the month labels below the panel to pan which month starts the axis.</div>
+    <div class="hint" style="text-align:center">Click/drag to select (updates the map live). Shift+click extends; ⌘/Ctrl+click adds/removes a cell, ⌘/Ctrl+drag a box of cells. Arrows move the box (←/→ wrap months); Shift+arrows resize it. Drag the month labels below the panel to pan which month starts the axis.</div>
     <div class="dlrow">Download this panel:
       <button class="dl" data-plot="section" data-fmt="csvgrid">CSV grid</button>
       <button class="dl" data-plot="section" data-fmt="csvlong">CSV long</button>
@@ -285,7 +285,7 @@
   <div class="panelwrap" id="mapWrap">
     <h3><span class="ds cmpOnly" id="mapDs1"></span><span id="mapTitle">map</span></h3>
     <canvas id="mapCanvas"></canvas>
-    <div class="hint" style="text-align:center">Click/drag to select (updates the section live). Shift+click extends; ⌘/Ctrl+click adds/removes a cell. Arrows move the box (←/→ wrap longitude); Shift+arrows resize it. Drag the longitude labels below the panel to pan (e.g. to centre the Pacific).</div>
+    <div class="hint" style="text-align:center">Click/drag to select (updates the section live). Shift+click extends; ⌘/Ctrl+click adds/removes a cell, ⌘/Ctrl+drag a box of cells. Arrows move the box (←/→ wrap longitude); Shift+arrows resize it. Drag the longitude labels below the panel to pan (e.g. to centre the Pacific).</div>
     <div class="dlrow">Download this panel:
       <button class="dl" data-plot="map" data-fmt="csvgrid">CSV grid</button>
       <button class="dl" data-plot="map" data-fmt="csvlong">CSV long</button>
@@ -3209,6 +3209,7 @@ function latMonthPixelToCell(px, py, g){
   return [GVCore.cellIndexForValue(c.latEdges, latVal), monthCol];
 }
 
+function isEmptySet(set) { for (var k in set) return false; return true; }
 // throttle live recompute during a drag to one per animation frame
 var _recPending = false;
 function scheduleRecompute(){
@@ -3229,10 +3230,18 @@ function panelMouseDown(ev, P){
   var box = P.getBox(), NC = P.NC(), cell = P.pixelToCell(p.x, p.y, g);
   ev.preventDefault();
   var ctrl = ev.metaKey || ev.ctrlKey;
+  // ⌘/Ctrl: a click toggles one cell, a drag adds (starting on an unselected cell) or removes
+  // (starting on a selected one) a rectangle, relative to the selection as it was at mousedown
+  P.ctrlDrag = null;
+  if (ctrl) {
+    var base = {}; for (var k in box.set) base[k] = 1;
+    P.ctrlDrag = { base: base, add: !box.set[cell[0] * NC + cell[1]] };
+  }
   GVCore.selClick(box, cell, NC, ev.shiftKey, ctrl, g.colAxis.order);
+  if (ctrl && isEmptySet(box.set)) { box.set = P.ctrlDrag.base; P.ctrlDrag = null; P.dragging = false; return; }   // keep at least one cell
   P.commit(box);
   syncAnchors(P.focus);
-  P.dragging = !ctrl;   // ctrl+click is a one-cell toggle, not a drag
+  P.dragging = true;
   recomputeAll();
 }
 function panelMouseMove(ev, P){
@@ -3245,7 +3254,10 @@ function panelMouseMove(ev, P){
   // Screen-order (not raw data-index) span between anchor and active — see
   // selRectSet's colOrder doc: a drag's "between" is what's between the two
   // points on screen, which isn't the same thing once the axis is panned.
-  box.set = GVCore.selRectSet(box.anchor, box.active, NC, g.colAxis.order);
+  var next = P.ctrlDrag ? GVCore.selCtrlDrag(P.ctrlDrag.base, box.anchor, box.active, P.ctrlDrag.add, NC, g.colAxis.order)
+                       : GVCore.selRectSet(box.anchor, box.active, NC, g.colAxis.order);
+  if (isEmptySet(next)) return;   // a removal that would leave nothing selected: keep the last cell(s)
+  box.set = next;
   P.commit(box);
   syncAnchors(P.focus);
   scheduleRecompute();
