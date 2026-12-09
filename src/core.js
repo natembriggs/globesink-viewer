@@ -354,14 +354,15 @@
   //     n_bbp itself pools as Σ_yr n_bbp so the subsequent n_bbp-weighted
   //     spatial reduce provably equals one direct weighted mean over all
   //     contributing 5-D cells (two-stage == one-stage; see README).
-  function applyYearCollapse(model, weightMode) {
+  // `names` (optional): collapse only these variables (e.g. a just-added combination).
+  function applyYearCollapse(model, weightMode, names) {
     if (!model.hasYear) return;
     var s = model.sizes, base = s.depth * s.lat * s.lon * s.month, nYr = s.year;
     var useN = weightMode === 'n_bbp' && model.vars.n_bbp && model.vars.n_bbp.data5d;
     var nbbp5 = useN ? model.vars.n_bbp.data5d : null;
-    Object.keys(model.vars).forEach(function (name) {
+    (names || Object.keys(model.vars)).forEach(function (name) {
       var v = model.vars[name];
-      if (!v.data5d) return;               // genuine 4-D field inside an annual file
+      if (!v || !v.data5d) return;               // genuine 4-D field inside an annual file
       var d5 = v.data5d, out = new Float32Array(base), isCount = (name === 'n_bbp');
       for (var i = 0; i < base; i++) {
         var o5 = i * nYr, sum = 0, sw = 0, any = false;
@@ -1023,11 +1024,296 @@
     return [Math.min(i, j), Math.max(i, j)];
   }
 
+  // ---- combinations: variables computed cell by cell from a formula ----
+  //
+  // A combination such as "POCs + POCl" or "sqrt(flux_POC)" is evaluated in
+  // every depth × lat × lon × month cell (every year too, in an annual file) and
+  // then added to the model as an ordinary variable, so the section, map,
+  // regression, conditions and exports all average it exactly like a stored
+  // field. It is computed BEFORE averaging: the mean of a product is not the
+  // product of the means. Missing operands give a missing cell; results that
+  // are not finite (sqrt of a negative, log of zero) are missing too.
+  //
+  // Grammar (no eval; a small recursive-descent parser):
+  //   sum     := product (('+' | '-') product)*
+  //   product := unary (('*' | '/') unary)*            also × · ÷
+  //   unary   := ('-' | '+') unary | power
+  //   power   := atom (('^' | '**') unary)?            right-associative, also ² ³
+  //   atom    := number | name | func '(' sum (',' sum)* ')' | '(' sum ')' | '√' atom
+  // A name is a variable: letters, digits and _ (or any text in `backticks`).
+  var EXPR_FUNCS = {
+    sqrt: { n: 1, f: Math.sqrt }, abs: { n: 1, f: Math.abs }, exp: { n: 1, f: Math.exp },
+    log10: { n: 1, f: function (v) { return Math.log(v) / Math.LN10; } },
+    ln: { n: 1, f: Math.log }, log: { n: 1, f: Math.log },
+    min: { n: 2, f: Math.min }, max: { n: 2, f: Math.max }
+  };
+  var SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  function tokenizeExpr(src) {
+    var toks = [], i = 0, m;
+    while (i < src.length) {
+      var c = src.charAt(i), rest = src.slice(i);
+      if (/\s/.test(c)) { i++; continue; }
+      if ((m = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(rest))) { toks.push({ t: 'num', v: +m[0], pos: i }); i += m[0].length; continue; }
+      if ((m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest))) { toks.push({ t: 'id', v: m[0], pos: i }); i += m[0].length; continue; }
+      if (c === '`') {
+        var j = src.indexOf('`', i + 1);
+        if (j < 0) throw new Error('unclosed ` quote');
+        toks.push({ t: 'id', v: src.slice(i + 1, j), quoted: true, pos: i }); i = j + 1; continue;
+      }
+      if (rest.slice(0, 2) === '**') { toks.push({ t: 'op', v: '^', pos: i }); i += 2; continue; }
+      var map = { '+': '+', '-': '-', '−': '-', '–': '-', '*': '*', '×': '*', '·': '*', '/': '/', '÷': '/',
+                  '^': '^', '(': '(', ')': ')', ',': ',', '²': '²', '³': '³', '√': '√' };
+      if (map[c]) { toks.push({ t: 'op', v: map[c], pos: i }); i++; continue; }
+      throw new Error('unexpected "' + c + '"');
+    }
+    return toks;
+  }
+
+  // Parse a formula into an AST. Throws an Error with a readable message.
+  function parseExpr(src) {
+    var toks = tokenizeExpr(String(src || '')), k = 0;
+    if (!toks.length) throw new Error('empty formula');
+    function peek(v) { return toks[k] && toks[k].t === 'op' && toks[k].v === v; }
+    function expect(v) {
+      if (!peek(v)) throw new Error(toks[k] ? 'expected "' + v + '" before "' + (toks[k].v) + '"' : 'missing "' + v + '" at the end');
+      k++;
+    }
+    function sum() {
+      var a = product();
+      while (peek('+') || peek('-')) { var op = toks[k++].v; a = { k: 'bin', op: op, a: a, b: product() }; }
+      return a;
+    }
+    function product() {
+      var a = unary();
+      while (peek('*') || peek('/')) { var op = toks[k++].v; a = { k: 'bin', op: op, a: a, b: unary() }; }
+      return a;
+    }
+    function unary() {
+      if (peek('-')) { k++; return { k: 'neg', a: unary() }; }
+      if (peek('+')) { k++; return unary(); }
+      return power();
+    }
+    function power() {
+      var a = atom();
+      for (;;) {
+        if (peek('²')) { k++; a = { k: 'bin', op: '^', a: a, b: { k: 'num', v: 2 } }; }
+        else if (peek('³')) { k++; a = { k: 'bin', op: '^', a: a, b: { k: 'num', v: 3 } }; }
+        else break;
+      }
+      if (peek('^')) { k++; return { k: 'bin', op: '^', a: a, b: unary() }; }
+      return a;
+    }
+    function atom() {
+      var t = toks[k];
+      if (!t) throw new Error('formula ends too early');
+      if (t.t === 'num') { k++; return { k: 'num', v: t.v }; }
+      if (t.t === 'id') {
+        k++;
+        if (!t.quoted && peek('(')) {
+          var fn = EXPR_FUNCS[t.v.toLowerCase()];
+          if (!fn) throw new Error('unknown function "' + t.v + '"');
+          k++;
+          var args = [sum()];
+          while (peek(',')) { k++; args.push(sum()); }
+          expect(')');
+          if (args.length !== fn.n) throw new Error(t.v + '() takes ' + fn.n + ' argument' + (fn.n > 1 ? 's' : ''));
+          return { k: 'fn', f: t.v.toLowerCase() === 'log' ? 'ln' : t.v.toLowerCase(), args: args };
+        }
+        return { k: 'var', name: t.v };
+      }
+      if (t.v === '(') { k++; var e = sum(); expect(')'); return e; }
+      if (t.v === '√') { k++; return { k: 'fn', f: 'sqrt', args: [power()] }; }
+      throw new Error('unexpected "' + t.v + '"');
+    }
+    var ast = sum();
+    if (k < toks.length) throw new Error('unexpected "' + toks[k].v + '"');
+    return ast;
+  }
+
+  // Canonical text of an AST: one spelling per formula, so "POCs+POCl" and
+  // "POCs + POCl" name the same combination. Parentheses only where needed.
+  var PREC = { '+': 1, '-': 1, '*': 2, '/': 2, neg: 3, '^': 4 };
+  function nodePrec(n) { return n.k === 'bin' ? PREC[n.op] : n.k === 'neg' ? PREC.neg : 5; }
+  function exprText(n) {
+    function wrap(c, min) { var s = exprText(c); return nodePrec(c) < min ? '(' + s + ')' : s; }
+    switch (n.k) {
+      case 'num': return String(n.v);
+      case 'var': return SIMPLE_NAME.test(n.name) && !EXPR_FUNCS[n.name.toLowerCase()] ? n.name : '`' + n.name + '`';
+      case 'neg': return '-' + wrap(n.a, PREC['^']);
+      case 'fn': return n.f + '(' + n.args.map(exprText).join(', ') + ')';
+      case 'bin':
+        var p = PREC[n.op];
+        if (n.op === '^') return wrap(n.a, p + 1) + '^' + wrap(n.b, PREC.neg);
+        // left-associative: the right operand of - and / needs parentheses at equal precedence
+        return wrap(n.a, p) + ' ' + n.op + ' ' + wrap(n.b, (n.op === '-' || n.op === '/') ? p + 1 : p);
+    }
+    return '';
+  }
+  function exprVars(n, out) {
+    out = out || [];
+    if (n.k === 'var') { if (out.indexOf(n.name) < 0) out.push(n.name); }
+    else if (n.k === 'neg') exprVars(n.a, out);
+    else if (n.k === 'bin') { exprVars(n.a, out); exprVars(n.b, out); }
+    else if (n.k === 'fn') n.args.forEach(function (a) { exprVars(a, out); });
+    return out;
+  }
+  function constValue(n) {   // the value of a variable-free node, else null
+    if (n.k === 'num') return n.v;
+    if (n.k === 'neg') { var a = constValue(n.a); return a == null ? null : -a; }
+    return null;
+  }
+
+  // Units of a formula from its variables' `units` strings: kept through + − abs
+  // min max, combined through × ÷ and numeric powers, dimensionless through log/exp.
+  function exprUnits(n, unitsOf) {
+    var SUP = { '2': '²', '3': '³', '-1': '⁻¹', '0.5': '½' };
+    function wrap(u) { return /[\s\/·^()]/.test(u) ? '(' + u + ')' : u; }
+    function powU(u, p) {
+      if (!u || p === 0) return '';
+      if (p === 1) return u;
+      var s = SUP[String(p)];
+      return wrap(u) + (s ? (s === '½' ? '^½' : s) : '^' + p);
+    }
+    function same(a, b) { return a === b || !b ? a : !a ? b : 'mixed units'; }
+    function u(n) {
+      switch (n.k) {
+        case 'num': return '';
+        case 'var': return unitsOf(n.name) || '';
+        case 'neg': return u(n.a);
+        case 'fn':
+          if (n.f === 'sqrt') return powU(u(n.args[0]), 0.5);
+          if (n.f === 'abs') return u(n.args[0]);
+          if (n.f === 'min' || n.f === 'max') return same(u(n.args[0]), u(n.args[1]));
+          return '';   // log10, ln, exp: dimensionless
+        case 'bin':
+          var a = u(n.a), b;
+          if (n.op === '^') { var p = constValue(n.b); return p == null ? (a ? wrap(a) + '^(' + exprText(n.b) + ')' : '') : powU(a, p); }
+          b = u(n.b);
+          if (n.op === '+' || n.op === '-') return same(a, b);
+          if (n.op === '*') {
+            if (!a || !b) return a || b;
+            return a === b ? powU(a, 2) : wrap(a) + '·' + wrap(b);
+          }
+          if (!b) return a;          // '/'
+          if (a === b) return '';
+          return (a ? wrap(a) : '1') + '/' + wrap(b);
+      }
+      return '';
+    }
+    return u(n);
+  }
+
+  // Evaluate an AST over N cells. `arr(name)` gives a variable's values (length N).
+  // Returns a Float32Array with non-finite results set to NaN.
+  function evalExpr(ast, arr, N) {
+    // each node gives a number (constant) or {a: Float32Array, own: true if scratch we may overwrite}
+    function ev(n) {
+      if (n.k === 'num') return n.v;
+      if (n.k === 'var') return { a: arr(n.name), own: false };
+      if (n.k === 'neg') return map1(ev(n.a), function (v) { return -v; });
+      if (n.k === 'fn') {
+        var f = EXPR_FUNCS[n.f].f;
+        if (n.args.length === 1) return map1(ev(n.args[0]), f);
+        return map2(ev(n.args[0]), ev(n.args[1]), f);
+      }
+      var op = n.op, x = ev(n.a), y = ev(n.b);
+      if (op === '+') return map2(x, y, function (p, q) { return p + q; });
+      if (op === '-') return map2(x, y, function (p, q) { return p - q; });
+      if (op === '*') return map2(x, y, function (p, q) { return p * q; });
+      if (op === '/') return map2(x, y, function (p, q) { return p / q; });
+      if (y === 2) return map1(x, function (p) { return p * p; });
+      return map2(x, y, Math.pow);
+    }
+    function out(x, y) { return x.own ? x.a : (y && y.own) ? y.a : new Float32Array(N); }
+    function map1(x, f) {
+      if (typeof x === 'number') return f(x);
+      var o = out(x), a = x.a;
+      for (var i = 0; i < N; i++) o[i] = f(a[i]);
+      return { a: o, own: true };
+    }
+    function map2(x, y, f) {
+      var sx = typeof x === 'number', sy = typeof y === 'number', i, o, a, b;
+      if (sx && sy) return f(x, y);
+      if (sy) { o = out(x); a = x.a; for (i = 0; i < N; i++) o[i] = f(a[i], y); }
+      else if (sx) { o = out(y); b = y.a; for (i = 0; i < N; i++) o[i] = f(x, b[i]); }
+      else { o = out(x, y); a = x.a; b = y.a; for (i = 0; i < N; i++) o[i] = f(a[i], b[i]); }
+      return { a: o, own: true };
+    }
+    var r = ev(ast), res;
+    if (typeof r === 'number') { res = new Float32Array(N); res.fill(r); }
+    else res = r.own ? r.a : new Float32Array(r.a);
+    for (var i = 0; i < N; i++) if (!isFinite(res[i])) res[i] = NaN;
+    return res;
+  }
+
+  // Check a formula against `model` without computing it. Returns
+  // {name, units, vars, ast} or throws an Error saying what is wrong.
+  function checkDerived(model, src) {
+    var ast = parseExpr(src), vars = exprVars(ast), name = exprText(ast);
+    if (!vars.length) throw new Error('use at least one variable');
+    if (ast.k === 'var') throw new Error(name + ' is already a variable');
+    var missing = vars.filter(function (v) { return !model.vars[v]; });
+    if (missing.length) throw new Error('no variable ' + missing.map(function (v) { return '"' + v + '"'; }).join(', ') + ' in this dataset');
+    if (model.vars[name] && !model.vars[name].derived) throw new Error(name + ' is already a variable');
+    var units = exprUnits(ast, function (v) { return model.vars[v].units; });
+    return { name: name, units: units, vars: vars, ast: ast };
+  }
+
+  // Add (or recompute) the combination `src` as a variable of `model`; returns its name.
+  // In an annual file it is computed in every year of every cell, then collapsed over
+  // the years with `weightMode` like a stored variable. Throws like checkDerived.
+  function addDerived(model, src, weightMode) {
+    var c = checkDerived(model, src), s = model.sizes;
+    var base = s.depth * s.lat * s.lon * s.month;
+    var per5 = model.hasYear && c.vars.some(function (v) { return model.vars[v].data5d; });
+    var rec = {
+      name: c.name, units: c.units,
+      long_name: 'Combination computed in each grid cell before averaging',
+      attrs: { derived_expression: c.name, units: c.units, comment: 'computed by globesink-viewer from ' + c.vars.join(', ') +
+        ' in each grid cell, before any averaging' },
+      derived: { expr: c.name, vars: c.vars }
+    };
+    if (per5) {
+      var nYr = s.year, N5 = base * nYr;
+      rec.data5d = evalExpr(c.ast, function (v) {
+        var d = model.vars[v];
+        if (d.data5d) return d.data5d;
+        // a 4-D (static) field in an annual file: the same value in every year
+        var o = new Float32Array(N5);
+        for (var i = 0; i < base; i++) for (var y = 0; y < nYr; y++) o[i * nYr + y] = d.data[i];
+        return o;
+      }, N5);
+      rec.data = null;
+    } else {
+      rec.data = evalExpr(c.ast, function (v) { return model.vars[v].data; }, base);
+    }
+    if (!model.vars[c.name]) model.varNames.push(c.name);
+    model.vars[c.name] = rec;
+    if (per5) applyYearCollapse(model, weightMode || 'physical', [c.name]);
+    return c.name;
+  }
+  // Remove every combination from `model`; returns their names.
+  function removeDerived(model) {
+    var gone = model.varNames.filter(function (n) { return model.vars[n].derived; });
+    gone.forEach(function (n) { delete model.vars[n]; });
+    model.varNames = model.varNames.filter(function (n) { return model.vars[n]; });
+    return gone;
+  }
+
   var api = {
     parseNetCDF: parseNetCDF,
     checkSameGrid: checkSameGrid,
     mergeExtras: mergeExtras,
     removeExtras: removeExtras,
+    parseExpr: parseExpr,
+    exprText: exprText,
+    exprVars: exprVars,
+    exprUnits: exprUnits,
+    evalExpr: evalExpr,
+    checkDerived: checkDerived,
+    addDerived: addDerived,
+    removeDerived: removeDerived,
     buildKeepMask: buildKeepMask,
     sectionReduce: sectionReduce,
     mapReduce: mapReduce,
