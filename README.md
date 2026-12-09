@@ -52,7 +52,13 @@ selection stays on each panel as a thin magenta rectangle.
 - **Pick the variable** to visualise from a dropdown. Uncertainty bounds (`_precision_*`,
   `_systematic_uncertainty_*`) and counts (`n_*`, except the core `n_bbp`) are
   left out of the list, as they are drawn with their variable; "Show all
-  variables" at the bottom of the list adds them.
+  variables" at the bottom of the list adds them. A **search box** at the top of
+  the list filters it as you type (by name, units or long name, and including the
+  uncertainty bounds and counts); Enter picks the first match, ⌘/Ctrl-Enter makes
+  it variable 2, and typing anywhere in the open list goes to the search box.
+- **Combinations of variables** (see *Combinations* below): plot a formula such as
+  `POCs + POCl`, `sqrt(flux_POC)` or `C_800 * D_mean` as variable 1 or 2, made in
+  the Variables menu.
 - **Linked box-averaging** across the two panels (see above).
 - **Optional marginal panels:** shrink either main heatmap to three-quarters of
   its original width and height and use the freed space for quantitative line
@@ -180,6 +186,33 @@ Its averages use the same selections, conditions mask, weighting and missing-val
 
 Comparing two variables and comparing two datasets are exclusive: choosing variable 2 removes
 dataset 2, and loading dataset 2 removes variable 2.
+
+## Combinations
+
+"＋ New combination" at the top of the **Variables** menu opens a formula box in the menu. Type a
+formula, or click variables in the list below it to put them in, with the buttons for + − × ÷,
+parentheses, x², √x, log₁₀, ln and |x| (applied to the selected text). As you type it shows the
+formula's canonical spelling and its units, or what is wrong with it. "Plot as variable 1" (Enter)
+or "as variable 2" (⌘/Ctrl-Enter) adds it.
+
+- **Syntax:** variable names, numbers, `+ - * / ^` (also `×`, `÷`, `²`, `³`, `√`, `**`) and
+  parentheses; functions `sqrt`, `log10`, `ln` (or `log`), `exp`, `abs`, `min(a, b)`, `max(a, b)`.
+  A name that is not letters, digits and `_` goes in backticks: `` `my-var` ``.
+- **Computed in each grid cell, then averaged.** A combination is evaluated in every depth × lat ×
+  lon × month cell (and every year, in the annual product, before the year collapse), then added to
+  the dataset as an ordinary variable: the section, map, marginal, extra and year panels, the
+  regression, conditions and downloads all treat it like a stored one. So `a * b` is the mean of the
+  product, not the product of the means; for a sum the two agree where both are present. A cell
+  where any variable is missing is missing, as is a result that is not a number (the square root of a
+  negative, the log of zero, division by zero).
+- **Units** follow the formula: kept through + and −, combined through × and ÷ and powers, none
+  for logs and exponentials; "mixed units" when two different units are added.
+- Its **name** is its formula, so the summary, panel titles, axis labels and export metadata
+  (`derived_expression` attribute) say what was plotted.
+- Combinations stay in the menu, under "Combinations", for the session: they are recomputed on any
+  dataset you switch to, and on dataset 2 when comparing datasets. One whose variables a dataset
+  lacks is greyed out there, with the reason. ✎ edits one (the variable slots and any conditions on
+  it follow the new formula); × removes it, with any conditions on it.
 
 ## Regression panel
 
@@ -416,13 +449,13 @@ It (1) checks physical and `n_bbp` weighted reducers, the marginal-profile
 collapses (including the discontiguous-selection union rule), the extra-panel
 (lat×depth, month×lat) reducers, the Excel-like selection edit logic
 (click/shift/ctrl/arrow), the panel-shrink layout math, cross-variable
-conditions, and the annual (5-D) year collapse / year-panel reducers / trend
+conditions, combinations (formula parsing, units, cell-by-cell evaluation), and the annual (5-D) year collapse / year-panel reducers / trend
 regression with 95% CIs — against `numpy` values or hand-derived cases — and (2)
 runs the full `index.html` wiring (including all four marginal profiles, both
 extra panels, the two annual year panels, both weighting modes, and
 linked/unlinked scales) against a stubbed DOM/Canvas to catch runtime errors.
 The 5-D checks build a tiny synthetic annual model in memory and load a small
-5-D example file (`globesink_example_5d.nc`) through the real path. All 93 core
+5-D example file (`globesink_example_5d.nc`) through the real path. All 127 core
 checks pass. Rendering itself (pixels, drag interactions, visual alignment of
 the marginal/extra/year panels) can only be verified in a real browser.
 

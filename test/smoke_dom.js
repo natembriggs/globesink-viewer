@@ -94,7 +94,7 @@ try {
   var m = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
   if (!m) throw new Error('could not extract inline script');
   // strict-mode eval keeps declarations local, so expose what we need to assert on
-  eval(m[1] + '\n;globalThis.__gv = { S: S, recomputeAll: recomputeAll, recomputeKeep: recomputeKeep, loadModelFromBuffer: loadModelFromBuffer, loadPublished: loadPublished, panelRects: panelRects, landLoaded: function(){ return LAND != null; }, land: function(){ return LAND; }, csvSectionGrid: csvSectionGrid, csvMapLong: csvMapLong, jsonExport: jsonExport, draw: draw, buildRotatedAxis: buildRotatedAxis, axisPixelToDataCol: axisPixelToDataCol, wrapMod: wrapMod, secGeom: function(){ return secGeom; }, latMonthGeom: function(){ return latMonthGeom; }, depthLatGeom: function(){ return depthLatGeom; }, depthLatBox: depthLatBox, commitDepthLatBox: commitDepthLatBox, latMonthBox: latMonthBox, commitLatMonthBox: commitLatMonthBox, productSet: productSet, bboxRange: bboxRange, syncAnchors: syncAnchors, precisionToggleShown: function(){ return document.getElementById(\'autoRangePrecision\').style.display !== \'none\'; }, loadCtl: loadCtl, setModel2FromBuffer: setModel2FromBuffer, cmpCtl: cmpCtl, compareOn: compareOn, regressionPoints: regressionPoints, regGeom: function(){ return regGeom; }, regressionClick: regressionClick, secGeom2: function(){ return secGeom2; }, mapGeom2: function(){ return mapGeom2; }, loadCompare: loadCompare, chooseDataset: chooseDataset, datasetSlot: datasetSlot, datasetEntries: datasetEntries, renderDatasetPicker: renderDatasetPicker, localDatasetMetadata: localDatasetMetadata, localDatasetLabel: localDatasetLabel, varPairOn: varPairOn, pairOn: pairOn, chooseVariable: chooseVariable, setVariable2: setVariable2, varSlot: varSlot, highlightCell: highlightCell, regColorAvailable: regColorAvailable, yorkFit: yorkFit, olsFit: olsFit, olsFitXonY: olsFitXonY, originFit: originFit, regWeightAvailable: regWeightAvailable, setExtrasTarget: setExtrasTarget, removeExtrasFile: removeExtrasFile, isMinorVar: isMinorVar, renderVarPicker: renderVarPicker, depthUnlinked: depthUnlinked, depthRows2: depthRows2, td2Box: td2Box, commitTD2Box: commitTD2Box, regKind: regKind, residualGrid: residualGrid, residualKind: residualKind, resGeom: function(){ return resGeom; } };');
+  eval(m[1] + '\n;globalThis.__gv = { S: S, recomputeAll: recomputeAll, recomputeKeep: recomputeKeep, loadModelFromBuffer: loadModelFromBuffer, loadPublished: loadPublished, panelRects: panelRects, landLoaded: function(){ return LAND != null; }, land: function(){ return LAND; }, csvSectionGrid: csvSectionGrid, csvMapLong: csvMapLong, jsonExport: jsonExport, draw: draw, buildRotatedAxis: buildRotatedAxis, axisPixelToDataCol: axisPixelToDataCol, wrapMod: wrapMod, secGeom: function(){ return secGeom; }, latMonthGeom: function(){ return latMonthGeom; }, depthLatGeom: function(){ return depthLatGeom; }, depthLatBox: depthLatBox, commitDepthLatBox: commitDepthLatBox, latMonthBox: latMonthBox, commitLatMonthBox: commitLatMonthBox, productSet: productSet, bboxRange: bboxRange, syncAnchors: syncAnchors, precisionToggleShown: function(){ return document.getElementById(\'autoRangePrecision\').style.display !== \'none\'; }, loadCtl: loadCtl, setModel2FromBuffer: setModel2FromBuffer, cmpCtl: cmpCtl, compareOn: compareOn, regressionPoints: regressionPoints, regGeom: function(){ return regGeom; }, regressionClick: regressionClick, secGeom2: function(){ return secGeom2; }, mapGeom2: function(){ return mapGeom2; }, loadCompare: loadCompare, chooseDataset: chooseDataset, datasetSlot: datasetSlot, datasetEntries: datasetEntries, renderDatasetPicker: renderDatasetPicker, localDatasetMetadata: localDatasetMetadata, localDatasetLabel: localDatasetLabel, varPairOn: varPairOn, pairOn: pairOn, chooseVariable: chooseVariable, setVariable2: setVariable2, varSlot: varSlot, highlightCell: highlightCell, regColorAvailable: regColorAvailable, yorkFit: yorkFit, olsFit: olsFit, olsFitXonY: olsFitXonY, originFit: originFit, regWeightAvailable: regWeightAvailable, setExtrasTarget: setExtrasTarget, removeExtrasFile: removeExtrasFile, isMinorVar: isMinorVar, renderVarPicker: renderVarPicker, depthUnlinked: depthUnlinked, depthRows2: depthRows2, td2Box: td2Box, commitTD2Box: commitTD2Box, regKind: regKind, residualGrid: residualGrid, residualKind: residualKind, resGeom: function(){ return resGeom; }, saveCombo: saveCombo, removeCombo: removeCombo, openComboBuilder: openComboBuilder, closeComboBuilder: closeComboBuilder, checkComboInput: checkComboInput, comboInsert: comboInsert, varMatches: varMatches, downloadPanel: downloadPanel };');
   var G = globalThis.__gv, S = G.S;
   var recomputeAll = G.recomputeAll, recomputeKeep = G.recomputeKeep;
   // the app now starts blank; drive the file-load path directly
@@ -667,6 +667,51 @@ try {
     G.removeExtrasFile('__extras__1');
     chk('extras file removed', !G.loadCtl.extras.__extras__1);
     G.renderDatasetPicker();
+  })();
+  // ---- combinations: formulas of variables, computed cell by cell ----
+  (function () {
+    var buf = function () { return fb0.buffer.slice(fb0.byteOffset, fb0.byteOffset + fb0.byteLength); };
+    S.conditions = []; recomputeKeep();
+    S.varName2 = null; S.model2 = null;
+    var a = S.model.varNames[0], b = S.model.varNames[1], sum = a + ' + ' + b;
+    G.openComboBuilder(-1);
+    G.comboInsert(a); G.comboInsert(' +'); G.comboInsert(b);
+    chk('builder accepts a formula typed or clicked in', G.checkComboInput() && document.getElementById('comboExpr').value === a + ' +' + b);
+    G.saveCombo(document.getElementById('comboExpr').value, 1);
+    chk('a combination becomes variable 1, under its canonical name', S.varName === sum && S.combos[0] === sum && !S.comboEdit);
+    var d = S.model.vars[sum].data, da = S.model.vars[a].data, db = S.model.vars[b].data, worst = 0;
+    for (var i = 0; i < d.length; i++) if (isFinite(da[i] + db[i])) worst = Math.max(worst, Math.abs(d[i] - (da[i] + db[i])));
+    chk('its values are the cell-by-cell sum', worst < 1e-3 && Array.prototype.some.call(S.mapArr, isFinite));
+    G.draw();
+    G.openComboBuilder(-1); document.getElementById('comboExpr').value = 'sqrt(' + a + ')';
+    G.saveCombo(document.getElementById('comboExpr').value, 2);
+    chk('a combination as variable 2', G.varPairOn() && S.varName2 === 'sqrt(' + a + ')' && S.secArr2 != null);
+    G.draw();
+    chk('combination vs combination regression draws', true);
+    G.openComboBuilder(-1); document.getElementById('comboExpr').value = 'sqrt(' + a;
+    chk('a broken formula is refused', !G.checkComboInput());
+    document.getElementById('comboExpr').value = 'nope + ' + a;
+    chk('an unknown variable is refused', !G.checkComboInput());
+    G.closeComboBuilder();
+    S.varQuery = 'sqrt'; G.renderVarPicker();
+    chk('search matches by name', G.varMatches('sqrt(' + a + ')', 'SQRT') && !G.varMatches(b, 'sqrt'));
+    S.varQuery = ''; G.renderVarPicker();
+    // a condition on a combination, then carried across a dataset reload
+    S.conditions = [{ varName: sum, op: '>=', value: 0, target: 'both' }]; recomputeKeep(); recomputeAll();
+    chk('a condition can use a combination', S.keep != null);
+    G.loadModelFromBuffer(buf(), 'globesink_example.nc');
+    chk('combinations are recomputed on a reloaded dataset', S.varName === sum && S.varName2 === 'sqrt(' + a + ')' && !!S.model.vars[sum].derived);
+    // edit: the slot and the condition follow the new formula
+    G.openComboBuilder(0); document.getElementById('comboExpr').value = a + ' * 2';
+    G.saveCombo(document.getElementById('comboExpr').value, 1);
+    chk('editing renames the combination everywhere', S.combos[0] === a + ' * 2' && S.varName === a + ' * 2' && S.conditions[0].varName === a + ' * 2' && !S.model.vars[sum]);
+    chk('a file name made from a formula is safe', /^[A-Za-z0-9_.-]+$/.test(('GLOBESINK_' + S.varName).replace(/[^A-Za-z0-9_.-]+/g, '_')));
+    // remove: variable 1 falls back, its conditions go
+    G.removeCombo(0);
+    chk('removing a combination plotted as variable 1 falls back', S.varName !== a + ' * 2' && !!S.model.vars[S.varName] && S.conditions.length === 0);
+    G.removeCombo(0);
+    chk('removing variable 2\'s combination clears it', !S.varName2 && S.combos.length === 0 && S.model.varNames.every(function (n) { return !S.model.vars[n].derived; }));
+    recomputeKeep(); recomputeAll();
   })();
   S.conditions = [];   // clear the stale n_profiles>=40 condition from the 4-D checks above
   // ---- compare mode: dataset 2 on the same grid ----

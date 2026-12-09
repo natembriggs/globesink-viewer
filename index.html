@@ -52,6 +52,26 @@
   .extrasTargets .tog { font-size:11px; padding:1px 6px; background:#fff; }
   .extrasTargets .tog.on { background:var(--ink); border-color:var(--ink); color:#fff; }
   .range-in { width:74px; }
+  /* Variables menu: search box, and the combination (formula) builder */
+  #varSearch, #comboExpr { width:100%; font:inherit; padding:4px 7px; border:1px solid var(--line); border-radius:5px; }
+  #varSearch { margin:0 0 4px; }
+  #comboBuilder { margin:0 0 6px; padding:7px 8px; background:var(--panel); border:1px solid var(--line); border-radius:6px; width:360px; max-width:100%; }
+  #comboBuilder[hidden] { display:none; }
+  #comboBuilder label { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:3px; }
+  #comboExpr { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; }
+  .comboKeys { display:flex; flex-wrap:wrap; gap:3px; margin-top:5px; }
+  .comboKeys button { padding:1px 7px; font-size:12px; min-width:28px; }
+  .comboCheck { font-size:11px; margin-top:5px; min-height:15px; color:var(--muted); overflow-wrap:anywhere; }
+  .comboCheck.bad { color:#b42318; }
+  .comboActions { display:flex; gap:4px; margin-top:6px; }
+  .comboActions button { font-size:12px; padding:3px 8px; }
+  .comboActions button:disabled { color:#b8bcc2; cursor:default; }
+  .comboRow .datasetOption { flex:1; min-width:0; }
+  .comboRow .datasetOption > span:nth-child(2) { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; }
+  .comboRow .datasetOption:disabled { color:#9aa0a8; cursor:default; }
+  .comboRow .comboTool { border:0; background:none; color:var(--muted); padding:2px 6px; }
+  .comboRow .comboTool:hover { color:var(--accent); }
+  .datasetMatchNone { padding:5px 8px; font-size:12px; color:var(--muted); }
   #varDesc { white-space:pre-line; }
   #conds { padding:6px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
   .condsRow { display:flex; align-items:center; justify-content:space-between; gap:10px; }
@@ -148,7 +168,19 @@
     <div class="datasetPicker" id="varPicker">
       <button id="varToggle" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="varMenu" aria-labelledby="varLabel varSummary"><span id="varSummary"></span><span aria-hidden="true">▾</span></button>
       <div id="varMenu" role="dialog" aria-label="Choose variables" hidden>
-        <div class="datasetHelp">Click: variable 1 · ⌘/Ctrl-click: variable 2 (click again to remove)</div>
+        <input type="search" id="varSearch" placeholder="Search variables…" autocomplete="off" spellcheck="false" aria-label="Search variables" aria-controls="varOptions">
+        <div id="comboBuilder" hidden>
+          <label for="comboExpr">Combination formula</label>
+          <input type="text" id="comboExpr" autocomplete="off" spellcheck="false" placeholder="e.g. POCs + POCl, sqrt(flux_POC)">
+          <div class="comboKeys" id="comboKeys" aria-label="Insert into the formula">
+            <button type="button" data-ins=" + " title="Add">+</button><button type="button" data-ins=" - " title="Subtract">−</button><button type="button" data-ins=" * " title="Multiply">×</button><button type="button" data-ins=" / " title="Divide">÷</button><button type="button" data-wrap="(|)" title="Parentheses (around the selected text)">( )</button><button type="button" data-post="^2" title="Square (of the selected text, or what is before the cursor)">x²</button><button type="button" data-wrap="sqrt(|)" title="Square root (of the selected text)">√x</button><button type="button" data-wrap="log10(|)" title="Base-10 logarithm (of the selected text)">log₁₀</button><button type="button" data-wrap="ln(|)" title="Natural logarithm (of the selected text)">ln</button><button type="button" data-wrap="abs(|)" title="Absolute value (of the selected text)">|x|</button>
+          </div>
+          <div class="comboCheck" id="comboCheck" aria-live="polite"></div>
+          <div class="comboActions">
+            <button type="button" id="comboAs1">Plot as variable 1</button><button type="button" id="comboAs2">as variable 2</button><button type="button" id="comboCancel">Cancel</button>
+          </div>
+        </div>
+        <div class="datasetHelp" id="varHelp">Click: variable 1 · ⌘/Ctrl-click: variable 2 (click again to remove)</div>
         <div id="varOptions"></div>
       </div>
     </div>
@@ -367,7 +399,9 @@ function isMinorVar(n) {
   return /_(precision|systematic_uncertainty)_(lower|upper)$/.test(n) || (/^n_/.test(n) && CORE_VARS.indexOf(n) < 0);
 }
 function varGroups(model) {
-  var sorted = model.varNames.slice().sort(function (a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
+  // combinations are listed on their own (see renderVarPicker), in the order they were made
+  var sorted = model.varNames.filter(function (n) { return !model.vars[n].derived; })
+    .sort(function (a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
   return { core: sorted.filter(function (n) { return CORE_VARS.indexOf(n) >= 0; }),
            rest: sorted.filter(function (n) { return CORE_VARS.indexOf(n) < 0; }) };
 }
@@ -446,6 +480,11 @@ var S = {
   regOrigin: false,  // force the fit through the origin (on log axes: y = k·x, slope 1 in log space)
   regWeight: 'equal', // type II weights: 'equal' | 'n_bbp' | 'precision'
   showAllVars: false,  // variable picker: also the uncertainty bounds and counts (isMinorVar)
+  // Combinations: formulas of variables (e.g. "POCs + POCl"), each computed cell by cell and added
+  // to every dataset that has its variables (see applyCombos). Kept for the session.
+  combos: [],
+  varQuery: '',      // variable picker search text
+  comboEdit: null,   // the combination builder, when open: {i: index in combos being edited, or -1 for new}
   regSigCache: null,  // per-point n_bbp / precision grids for the type II fit (cleared by recomputeAll)
   cmpHL: null       // highlighted regression point {kind, r, c} (map/section) or {kind:'cells', p, y, x, m}
 };
@@ -461,7 +500,10 @@ function capitalize(s){ return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
 function updateVarDesc(){
   var el = document.getElementById('varDesc');
   if (!S.model || !S.varName) { el.textContent = ''; return; }
-  var describe = function (n) { var desc = S.model.vars[n].long_name; return (desc && desc !== n) ? capitalize(desc) : ''; };
+  var describe = function (n) {
+    // a combination's name is its formula, already in the summary: one short note on how it is averaged
+    if (S.model.vars[n].derived) return varPairOn() ? '' : 'Combination, computed in each grid cell before averaging';
+    var desc = S.model.vars[n].long_name; return (desc && desc !== n) ? capitalize(desc) : ''; };
   // with a variable 2, describe both (one per line), numbered like the panels
   el.textContent = varPairOn() ? '1: ' + (describe(S.varName) || S.varName) + '\n2: ' + (describe(S.varName2) || S.varName2)
                                : describe(S.varName);
@@ -635,31 +677,15 @@ function installModel(model, name, gen, note) {
         (prevModel ? ' — previous dataset kept on screen.' : ''), gen);
       return false;
     }
+    applyCombos(model);
     S.model = model;
-    // variable dropdown — core variables first, then the rest; each alphabetical
-    var groups = varGroups(model), core = groups.core, rest = groups.rest;
-    var orderedNames = core.concat(rest);
-    var vs = document.getElementById('varSel');
-    vs.innerHTML = '';
-    var addOpt = function (parent, n) {
-      var o = document.createElement('option'); o.value = n;
-      o.textContent = n + (model.vars[n].units ? '  (' + model.vars[n].units + ')' : '');
-      parent.appendChild(o);
-    };
-    if (core.length && rest.length) {   // fuller file: label the two groups
-      var g1 = document.createElement('optgroup'); g1.label = 'Core variables';
-      core.forEach(function (n) { addOpt(g1, n); }); vs.appendChild(g1);
-      var g2 = document.createElement('optgroup'); g2.label = 'Other variables';
-      rest.forEach(function (n) { addOpt(g2, n); }); vs.appendChild(g2);
-    } else {                            // built-in (all core) or no core present
-      orderedNames.forEach(function (n) { addOpt(vs, n); });
-    }
+    var vs = fillVarSel(model);
     // Keep the same variable (and its colormap) if the new file still has
     // it; only fall back to the flux_POC/first-variable default otherwise.
     if (prevModel && model.varNames.indexOf(prevVarName) >= 0) {
       S.varName = prevVarName;
     } else {
-      S.varName = model.varNames.indexOf('flux_POC') >= 0 ? 'flux_POC' : orderedNames[0];
+      S.varName = defaultVarName(model);
       S.cmap = defaultCmapFor(S.varName);
       document.getElementById('cmapSel').value = S.cmap;
     }
@@ -719,6 +745,44 @@ function installModel(model, name, gen, note) {
       (S.model ? ' — previous dataset kept on screen.' : ''), gen);
     return false;
   }
+}
+
+// The variable 1 dropdown (a hidden <select> behind the Variables menu): core variables first,
+// then the rest, each alphabetical, then the combinations.
+function fillVarSel(model) {
+  var groups = varGroups(model), core = groups.core, rest = groups.rest;
+  var combos = model.varNames.filter(function (n) { return model.vars[n].derived; });
+  var vs = document.getElementById('varSel');
+  vs.innerHTML = '';
+  var addOpt = function (parent, n) {
+    var o = document.createElement('option'); o.value = n;
+    o.textContent = n + (model.vars[n].units ? '  (' + model.vars[n].units + ')' : '');
+    parent.appendChild(o);
+  };
+  var addGroup = function (label, names) {
+    var g = document.createElement('optgroup'); g.label = label;
+    names.forEach(function (n) { addOpt(g, n); }); vs.appendChild(g);
+  };
+  if (core.length && rest.length) {   // fuller file: label the two groups
+    addGroup('Core variables', core); addGroup('Other variables', rest);
+  } else {                            // built-in (all core) or no core present
+    core.concat(rest).forEach(function (n) { addOpt(vs, n); });
+  }
+  if (combos.length) addGroup('Combinations', combos);
+  return vs;
+}
+function defaultVarName(model) {
+  var g = varGroups(model);
+  return model.varNames.indexOf('flux_POC') >= 0 ? 'flux_POC' : g.core.concat(g.rest)[0];
+}
+// (Re)compute every combination in S.combos on `model`. One whose variables the dataset lacks is
+// left out of it (and shown greyed out in the menu); it stays in the list for other datasets.
+function applyCombos(model) {
+  if (!model) return;
+  GVCore.removeDerived(model);
+  S.combos.forEach(function (f) {
+    try { GVCore.addDerived(model, f, S.weightMode); } catch (e) { /* not available in this dataset */ }
+  });
 }
 
 // ---------- compute ----------
@@ -1264,7 +1328,8 @@ function downloadText(filename, text, mime){
 }
 function downloadPanel(plot, fmt){
   if (!S.model) return;
-  var base = 'GLOBESINK_' + S.varName + '_' + plot;
+  // a combination's name is its formula: keep the file name to safe characters
+  var base = 'GLOBESINK_' + S.varName.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '') + '_' + plot;
   if (fmt === 'csvgrid') downloadText(base + '.csv', plot === 'section' ? csvSectionGrid() : csvMapGrid(), 'text/csv');
   else if (fmt === 'csvlong') downloadText(base + '_long.csv', plot === 'section' ? csvSectionLong() : csvMapLong(), 'text/csv');
   else if (fmt === 'json') downloadText(base + '.json', jsonExport(plot), 'application/json');
@@ -3756,6 +3821,7 @@ function setExtrasTarget(xid, dsid, on) {
   if (S.model2 && cmpCtl.last === dsid) {
     GVCore.removeExtras(S.model2, xid);
     if (on) setStatus('Dataset 2 extras: ' + mergeNote(S.model2, xid) + '.', 'ok');
+    applyCombos(S.model2);
     if (S.model2.hasYear) GVCore.applyYearCollapse(S.model2, S.weightMode);
     updateVarDesc(); renderVarPicker(); recomputeKeep(); updateCompareLayout(); recomputeAll();
   }
@@ -3801,6 +3867,7 @@ function setModel2FromBuffer(ab, name, source, value, gen) {
     var m2 = GVCore.parseNetCDF(ab, name);
     m2.source = source || name;
     var note = applyExtras(m2, value);
+    applyCombos(m2);
     if (m2.hasYear) GVCore.applyYearCollapse(m2, S.weightMode);
     if (S.model && !sameGrid(S.model, m2)) throw new Error('not on dataset 1\'s grid (' + m2.sizes.depth + '×' + m2.sizes.lat + '×' + m2.sizes.lon + '×' + m2.sizes.month + ')');
     var hadVar2 = varPairOn();
@@ -3908,11 +3975,26 @@ function chooseVariable(n, second) {
   closeVarMenu();
   document.getElementById('varToggle').focus();
 }
+// Does variable `n` match every word of the search text (in its name, units or long name)?
+function varMatches(n, q) {
+  if (!q) return true;
+  var v = S.model.vars[n], hay = (n + ' ' + (v ? (v.units || '') + ' ' + (v.long_name || '') : '')).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
+}
 function renderVarPicker() {
   var host = document.getElementById('varOptions');
   host.innerHTML = '';
   if (!S.model) { document.getElementById('varSummary').textContent = ''; return; }
   document.getElementById('varSummary').textContent = S.varName + (varPairOn() ? '  vs  ' + S.varName2 : '');
+  var building = !!S.comboEdit, q = S.varQuery.trim();
+  document.getElementById('varHelp').textContent = building
+    ? 'Click a variable to put it in the formula'
+    : 'Click: variable 1 · ⌘/Ctrl-click: variable 2 (click again to remove)';
+  // a click picks the variable, or while building a combination puts it in the formula
+  function pick(n, e, asFormula) {
+    if (building) comboInsert(asFormula ? '(' + n + ')' : GVCore.exprText({ k: 'var', name: n }));
+    else chooseVariable(n, e.metaKey || e.ctrlKey);
+  }
   function row(n) {
     var b = document.createElement('button'); b.type = 'button'; b.className = 'datasetOption'; b.dataset.v = n;
     var slot = varSlot(n), units = S.model.vars[n].units;
@@ -3920,50 +4002,243 @@ function renderVarPicker() {
     var badge = document.createElement('span'); badge.className = 'datasetBadge'; badge.textContent = slot; b.appendChild(badge);
     var name = document.createElement('span'); name.textContent = n; b.appendChild(name);
     if (units) { var u = document.createElement('span'); u.className = 'datasetDetail'; u.textContent = '(' + units + ')'; b.appendChild(u); }
-    b.onclick = function (e) { chooseVariable(n, e.metaKey || e.ctrlKey); };
+    b.onclick = function (e) { pick(n, e, false); };
     host.appendChild(b);
+    return b;
   }
   function group(label) {
     var h = document.createElement('div'); h.className = 'datasetGroup'; h.textContent = label; host.appendChild(h);
   }
+  function tool(label, title, fn) {
+    var t = document.createElement('button'); t.type = 'button'; t.className = 'comboTool';
+    t.textContent = label; t.title = title; t.setAttribute('aria-label', title); t.onclick = fn;
+    return t;
+  }
+  // combinations first: made here, so likely wanted again; greyed out where this dataset lacks a variable
+  var combos = S.combos.map(function (f, i) { return { f: f, i: i }; }).filter(function (c) { return varMatches(c.f, q); });
+  if (combos.length) {
+    group('Combinations');
+    combos.forEach(function (c) {
+      var wrap = document.createElement('div'); wrap.className = 'datasetRow comboRow';
+      var b;
+      if (S.model.vars[c.f]) { b = row(c.f); b.onclick = function (e) { pick(c.f, e, true); }; }
+      else {
+        b = document.createElement('button'); b.type = 'button'; b.className = 'datasetOption'; b.disabled = true;
+        var why = ''; try { GVCore.checkDerived(S.model, c.f); } catch (err) { why = err.message; }
+        b.innerHTML = '<span class="datasetBadge"></span><span></span><span class="datasetDetail"></span>';
+        b.children[1].textContent = c.f; b.children[2].textContent = why;
+        b.title = 'Not available in this dataset: ' + why;
+      }
+      wrap.appendChild(b);
+      if (!building) {
+        wrap.appendChild(tool('✎', 'Edit ' + c.f, function () { openComboBuilder(c.i); }));
+        wrap.appendChild(tool('×', 'Remove ' + c.f, function () { removeCombo(c.i); }));
+      }
+      host.appendChild(wrap);
+    });
+  }
+  if (!building && !q) {
+    var add = document.createElement('button'); add.type = 'button'; add.className = 'datasetOption datasetMore comboNew';
+    add.style.borderTop = combos.length ? '' : '0'; add.style.marginTop = combos.length ? '' : '0';
+    add.textContent = '＋ New combination (sum, ratio, square root…)';
+    add.title = 'Plot a formula of variables, such as POCs + POCl, sqrt(flux_POC) or C_800 * D_mean, computed in each grid cell';
+    add.onclick = function () { openComboBuilder(-1); };
+    host.appendChild(add);
+  }
   var g = varGroups(S.model);
-  // minor variables (uncertainty bounds, counts) only on request, or while chosen
-  var nMinor = S.model.varNames.filter(isMinorVar).length;
-  var shown = function (n) { return S.showAllVars || !isMinorVar(n) || n === S.varName || (varPairOn() && n === S.varName2); };
+  // minor variables (uncertainty bounds, counts) only on request, while chosen, or when searched for
+  var nMinor = g.core.concat(g.rest).filter(isMinorVar).length;
+  var shown = q ? function (n) { return varMatches(n, q); }
+    : function (n) { return S.showAllVars || !isMinorVar(n) || n === S.varName || (varPairOn() && n === S.varName2); };
   var core = g.core.filter(shown), rest = g.rest.filter(shown);
   if (core.length && rest.length) { group('Core variables'); core.forEach(row); group('Other variables'); rest.forEach(row); }
-  else core.concat(rest).forEach(row);
-  if (nMinor) {
+  else {
+    if ((combos.length || (!building && !q)) && core.concat(rest).length) group('Variables');
+    core.concat(rest).forEach(row);
+  }
+  if (q && !combos.length && !core.length && !rest.length) {
+    var none = document.createElement('div'); none.className = 'datasetMatchNone';
+    none.textContent = 'No variables match “' + q + '”.'; host.appendChild(none);
+  }
+  if (nMinor && !q) {
     var more = document.createElement('button'); more.type = 'button'; more.className = 'datasetOption datasetMore';
     more.textContent = S.showAllVars ? 'Hide uncertainty bounds and counts' : 'Show all variables (+' + nMinor + ' uncertainty bounds and counts)';
-    more.onclick = function () { S.showAllVars = !S.showAllVars; renderVarPicker(); var b = document.querySelector('#varOptions .datasetMore'); if (b) b.focus(); };
+    more.onclick = function () { S.showAllVars = !S.showAllVars; renderVarPicker(); var b = document.querySelector('#varOptions .datasetMore:not(.comboNew)'); if (b) b.focus(); };
     host.appendChild(more);
   }
-  if (varPairOn()) {
+  if (varPairOn() && !building && !q) {
     var clear = document.createElement('button'); clear.type = 'button'; clear.className = 'datasetOption';
     clear.textContent = 'Remove variable 2';
     clear.onclick = function () { setVariable2(null); closeVarMenu(); document.getElementById('varToggle').focus(); };
     host.appendChild(clear);
   }
 }
+
+// ---------- combinations: formulas of variables, computed cell by cell ----------
+function openComboBuilder(i) {
+  S.comboEdit = { i: i };
+  var ex = document.getElementById('comboExpr');
+  ex.value = i >= 0 ? S.combos[i] : '';
+  document.getElementById('comboBuilder').hidden = false;
+  S.varQuery = ''; document.getElementById('varSearch').value = '';
+  renderVarPicker();
+  checkComboInput();
+  ex.focus();
+  try { ex.setSelectionRange(ex.value.length, ex.value.length); } catch (e) { /* stub */ }
+}
+function closeComboBuilder() {
+  if (!S.comboEdit) return;
+  S.comboEdit = null;
+  document.getElementById('comboBuilder').hidden = true;
+  renderVarPicker();
+}
+// Check the formula as it is typed: say what it will be called and its units, or what is wrong.
+function checkComboInput() {
+  var src = document.getElementById('comboExpr').value, el = document.getElementById('comboCheck'), ok = false;
+  el.className = 'comboCheck';
+  if (!src.trim()) {
+    el.textContent = 'Variables by name with + − * / ^ ( ), sqrt, log10, ln, exp, abs, min(a, b), max(a, b). Computed in each grid cell, then averaged.';
+  } else {
+    try {
+      var c = GVCore.checkDerived(S.model, src);
+      el.textContent = '= ' + c.name + (c.units ? '   ·   units: ' + c.units : '   ·   no units');
+      ok = true;
+    } catch (e) { el.textContent = e.message; el.className = 'comboCheck bad'; }
+  }
+  document.getElementById('comboAs1').disabled = document.getElementById('comboAs2').disabled = !ok;
+  return ok;
+}
+// Put `text` into the formula at the cursor (replacing any selected text).
+function comboInsert(text) {
+  var ex = document.getElementById('comboExpr'), v = ex.value;
+  var a = ex.selectionStart != null ? ex.selectionStart : v.length, b = ex.selectionEnd != null ? ex.selectionEnd : v.length;
+  ex.value = v.slice(0, a) + text + v.slice(b);
+  ex.focus();
+  try { ex.setSelectionRange(a + text.length, a + text.length); } catch (e) { /* stub */ }
+  checkComboInput();
+}
+document.getElementById('comboKeys').onclick = function (e) {
+  var k = e.target.closest ? e.target.closest('button') : e.target;
+  if (!k || k.tagName !== 'BUTTON') return;
+  var ex = document.getElementById('comboExpr'), v = ex.value;
+  var a = ex.selectionStart != null ? ex.selectionStart : v.length, b = ex.selectionEnd != null ? ex.selectionEnd : v.length;
+  var sel = v.slice(a, b);
+  if (k.dataset.ins) { comboInsert(k.dataset.ins); return; }
+  if (k.dataset.post) {   // x²: of the selection (in parentheses unless a plain name)
+    comboInsert(sel ? (/^\s*[A-Za-z_]\w*\s*$/.test(sel) ? sel.trim() : '(' + sel + ')') + k.dataset.post : k.dataset.post);
+    return;
+  }
+  var parts = k.dataset.wrap.split('|');   // √x, log, (): around the selection, or empty with the cursor inside
+  ex.value = v.slice(0, a) + parts[0] + sel + parts[1] + v.slice(b);
+  ex.focus();
+  var at = a + parts[0].length + sel.length + (sel ? parts[1].length : 0);
+  try { ex.setSelectionRange(at, at); } catch (err) { /* stub */ }
+  checkComboInput();
+};
+document.getElementById('comboExpr').oninput = checkComboInput;
+document.getElementById('comboExpr').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { e.preventDefault(); if (checkComboInput()) saveCombo(document.getElementById('comboExpr').value, (e.metaKey || e.ctrlKey) ? 2 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComboBuilder(); document.getElementById('varSearch').focus(); }
+});
+document.getElementById('comboAs1').onclick = function () { saveCombo(document.getElementById('comboExpr').value, 1); };
+document.getElementById('comboAs2').onclick = function () { saveCombo(document.getElementById('comboExpr').value, 2); };
+document.getElementById('comboCancel').onclick = function () { closeComboBuilder(); document.getElementById('varSearch').focus(); };
+// Recompute the combinations on both datasets and refresh everything that lists variables.
+function refreshCombos() {
+  applyCombos(S.model);
+  if (S.model2) applyCombos(S.model2);
+  fillVarSel(S.model).value = S.varName;
+  renderConds(); recomputeKeep();
+}
+// Add the combination `src` (or, while editing one, change it) and plot it as variable `slot` (1 or 2).
+function saveCombo(src, slot) {
+  if (!S.model) return;
+  var c;
+  try { c = GVCore.checkDerived(S.model, src); } catch (e) { checkComboInput(); return; }
+  var edit = S.comboEdit && S.comboEdit.i >= 0 ? S.comboEdit.i : -1, old = edit >= 0 ? S.combos[edit] : null;
+  var dup = S.combos.indexOf(c.name);
+  if (edit >= 0) {
+    if (dup >= 0 && dup !== edit) S.combos.splice(edit, 1);   // edited into one that exists already
+    else S.combos[edit] = c.name;
+  } else if (dup < 0) S.combos.push(c.name);
+  if (old && old !== c.name) {   // an edit renames: follow it in the slots and the conditions
+    if (S.varName === old) S.varName = c.name;
+    if (S.varName2 === old) S.varName2 = c.name;
+    S.conditions.forEach(function (k) { if (k.varName === old) k.varName = c.name; });
+  }
+  S.comboEdit = null;
+  document.getElementById('comboBuilder').hidden = true;
+  refreshCombos();
+  if (slot === 2) {
+    if (S.varName === c.name) { setStatus(c.name + ' is variable 1: choose a different variable 1 first, or plot it as variable 1.', 'error'); chooseVariable(c.name, false); return; }
+    setVariable2(c.name);
+    closeVarMenu(); document.getElementById('varToggle').focus();
+  } else chooseVariable(c.name, false);
+  setStatus('Combination ' + c.name + (c.units ? ' (' + c.units + ')' : '') + ' computed in each grid cell' +
+    (S.model2 && !S.model2.vars[c.name] ? '; dataset 2 lacks its variables.' : '.'), 'ok');
+}
+function removeCombo(i) {
+  var name = S.combos[i];
+  S.combos.splice(i, 1);
+  var nCond = S.conditions.length;
+  S.conditions = S.conditions.filter(function (k) { return k.varName !== name; });
+  refreshCombos();
+  if (S.varName2 === name) S.varName2 = null;
+  if (S.varName === name) {
+    S.varName = defaultVarName(S.model); S.cmap = defaultCmapFor(S.varName);
+    document.getElementById('cmapSel').value = S.cmap;
+    if (S.varName === S.varName2) S.varName2 = null;
+    document.getElementById('varSel').value = S.varName;
+  }
+  S.cmpHL = null;
+  updateVarDesc(); renderVarPicker(); updateCompareLayout(); recomputeAll();
+  setStatus('Removed combination ' + name + (S.conditions.length < nCond ? ' and the conditions on it.' : '.'), 'ok');
+  var t = document.getElementById('varSearch'); if (!document.getElementById('varMenu').hidden) t.focus();
+}
+
 document.getElementById('varToggle').onclick = function() {
   var menu = document.getElementById('varMenu');
   if (!menu.hidden) { closeVarMenu(); return; }
   if (!S.model) return;
+  S.varQuery = ''; document.getElementById('varSearch').value = '';
   renderVarPicker(); menu.hidden = false;
   this.setAttribute('aria-expanded', 'true');
-  // start on variable 1, so a long list opens scrolled to it
+  // start in the search box, with a long list scrolled to variable 1
   var first = Array.from(document.getElementById('varOptions').querySelectorAll('button')).filter(function (b) { return b.dataset.v === S.varName; })[0];
-  if (first) first.focus();
+  if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest' });
+  (S.comboEdit ? document.getElementById('comboExpr') : document.getElementById('varSearch')).focus();
 };
+document.getElementById('varSearch').oninput = function (e) { S.varQuery = e.target.value; renderVarPicker(); };
+document.getElementById('varSearch').addEventListener('keydown', function (e) {
+  var opts = Array.from(document.getElementById('varOptions').querySelectorAll('button.datasetOption')).filter(function (b) { return !b.disabled && b.dataset.v; });
+  if (e.key === 'Enter' && opts.length && S.varQuery.trim()) {   // Enter: the first match (⌘/Ctrl: as variable 2)
+    e.preventDefault();
+    opts[0].onclick({ metaKey: e.metaKey, ctrlKey: e.ctrlKey });
+    if (S.comboEdit) { S.varQuery = ''; e.target.value = ''; renderVarPicker(); }
+  } else if (e.key === 'ArrowDown' && opts.length) { e.preventDefault(); e.stopPropagation(); opts[0].focus(); }
+  else if (e.key === 'Escape' && S.varQuery) { e.preventDefault(); e.stopPropagation(); S.varQuery = ''; e.target.value = ''; renderVarPicker(); }
+});
 document.addEventListener('click', function(e) {
   if (e.composedPath().indexOf(document.getElementById('varPicker')) < 0) closeVarMenu();
 });
 document.getElementById('varPicker').addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') { closeVarMenu(); document.getElementById('varToggle').focus(); e.preventDefault(); }
+  var t = e.target;
+  if (t.id === 'comboExpr') return;   // its own keys (above)
+  if (e.key === 'Escape') {
+    if (S.comboEdit) { closeComboBuilder(); document.getElementById('varSearch').focus(); }
+    else { closeVarMenu(); document.getElementById('varToggle').focus(); }
+    e.preventDefault(); return;
+  }
+  if (t.id === 'varSearch') return;
+  // type to search: a printable key on a list entry goes to the search box
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && document.getElementById('varOptions').contains(t)) {
+    document.getElementById('varSearch').focus();
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    var buttons = Array.from(document.getElementById('varOptions').querySelectorAll('button'));
+    var buttons = Array.from(document.getElementById('varOptions').querySelectorAll('button')).filter(function (b) { return !b.disabled; });
     var i = buttons.indexOf(document.activeElement), step = e.key === 'ArrowDown' ? 1 : -1;
+    if (i === 0 && step < 0) { document.getElementById('varSearch').focus(); e.preventDefault(); return; }
     if (buttons.length) { buttons[(i + step + buttons.length) % buttons.length].focus(); e.preventDefault(); }
   }
 });
